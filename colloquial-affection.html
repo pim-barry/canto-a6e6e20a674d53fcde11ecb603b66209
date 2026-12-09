@@ -140,7 +140,7 @@ const nodes=[...document.querySelectorAll('[data-chunk]')];
 const buttons=[...document.querySelectorAll('[data-canto]')];
 const chunkMap=new Map(LESSON.chunks.map(c=>[c.id,c])),cantoMap=new Map(LESSON.cantos.map(c=>[c.id,c]));
 const cantoOrder=LESSON.cantos.map(c=>c.id);
-let selected=null,playing=null,frame=null,mode=null,loopCanto=false,lastFollowChunk=null;
+let selected=null,playing=null,frame=null,mode=null,loopCanto=false,lastFollowChunk=null,panelDismissed=false;
 function lectureTime(t){if(!Number.isFinite(t))return '0:00';return `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`}
 function updateLecturePlayer(){
  const duration=audio.duration,ready=Number.isFinite(duration)&&duration>0;
@@ -206,6 +206,7 @@ function renderLargeCanto(canto){
 }
 function showCanto(id){
  const canto=cantoMap.get(id);if(!canto)return;
+ panelDismissed=false;
  selected=id;panel.hidden=false;document.body.classList.add('canto-open');renderLargeCanto(canto);
  large.setAttribute('aria-label',`Practise typing: ${canto.text}`);
  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.canto===id)));
@@ -226,7 +227,9 @@ function followNarration(t){
  const chunk=LESSON.chunks.find(c=>t>=c.start&&t<c.end);if(!chunk)return;
  const candidates=LESSON.cantos.filter(c=>c.parent===chunk.id);
  const canto=candidates.filter(c=>(c.canto_start??c.start)<=t).at(-1)??candidates[0];
- if(canto&&selected!==canto.id)showCanto(canto.id);
+ if(canto&&(selected!==canto.id||(panel.hidden&&!panelDismissed))){
+   if(panelDismissed){selected=canto.id;mark(t)}else showCanto(canto.id);
+ }
  if(!selected&&cantoOrder.length)showCanto(cantoOrder[0]);
  if(lastFollowChunk!==chunk.id){
    lastFollowChunk=chunk.id;
@@ -286,7 +289,9 @@ document.addEventListener('keydown',event=>{
    return action[0]();
  }
 });
-closeButton.addEventListener('click',()=>{stopAudio();dismiss();mode=null;status.textContent='Tap Canto to hear its explanation'});
+closeButton.addEventListener('click',()=>{
+ endTyping();panelDismissed=true;panel.hidden=true;document.body.classList.remove('canto-open');
+});
 clipAudio.addEventListener('ended',()=>{if(!playing||!clipAudio.ended)return;const end=playing.kind==='canto'?(playing.clip.canto_end??playing.clip.end):playing.clip.end;stopAudio();audio.currentTime=end;updateLecturePlayer();status.textContent='Click a character to practise Zhengma'});
 clipAudio.addEventListener('error',()=>{if(playing){stopAudio();status.textContent='Audio could not play. Tap to retry.'}});
 audio.addEventListener('timeupdate',()=>{updateLecturePlayer();followNarration(audio.currentTime)});
@@ -294,6 +299,7 @@ for(const event of ['loadedmetadata','durationchange','play','pause'])audio.addE
 audio.addEventListener('ended',()=>{updateLecturePlayer();if(mode==='full'){toggle.textContent='▶ Play lesson';status.textContent='Lesson finished';mark(-1)}});
 async function toggleNarration(){
  endTyping();
+ panelDismissed=false;
  if(mode==='full'&&!audio.paused){audio.pause();toggle.textContent='▶ Resume lesson';status.textContent='Paused';updateLecturePlayer();return}
  stopAudio();setLoop(false);mode='full';if(audio.ended)audio.currentTime=0;
  lastFollowChunk=null;followNarration(audio.currentTime);
@@ -334,6 +340,25 @@ function skipLectureSentence(direction){
    if(selected)showCanto(selected);
    enterTyping();
  });
+function handleLessonTap(event){
+ if(event.defaultPrevented||event.button>0)return;
+ const target=event.target;
+ if(!target?.closest||target.closest('#lecture-player, #canto-panel, input, select, textarea'))return;
+ if(globalThis.getSelection?.()?.toString().trim())return;
+ const chunk=target.closest('[data-chunk]');
+ const active=mode==='full'?!audio.paused:!!playing&&!clipAudio.paused;
+ if(chunk?.classList.contains('speaking')&&active){
+   event.preventDefault();event.stopImmediatePropagation();togglePlayback();return;
+ }
+ const width=globalThis.innerWidth;
+ if(!width||width>1099||target.closest('button, a'))return;
+ const edge=20;
+ if(event.clientX<=edge||event.clientX>=width-edge){
+   event.preventDefault();event.stopImmediatePropagation();
+   skipLectureSentence(event.clientX<=edge?-1:1);
+ }
+}
+document.addEventListener('click',handleLessonTap,true);
 updateLecturePlayer();
 const copy=document.getElementById('copy-lesson');
 if(copy)copy.addEventListener('click',async()=>{
